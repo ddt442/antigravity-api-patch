@@ -1,5 +1,6 @@
 {
   "enabled": true,
+  "i18nLocale": "zh-CN",
   "channel": "auto",
   "preset": "native",
   "darkPreset": "native",

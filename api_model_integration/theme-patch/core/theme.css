@@ -3149,3 +3149,15 @@ html[data-ag-tint-dragging="true"] * {
   transition-property: none !important;
   transition-duration: 0s !important;
 }
+html[data-ag-locale="zh-TW"] body .ag-lang-seg-btn[data-ag-set-i18n="zh-TW"],
+html[data-ag-locale="zh-CN"] body .ag-lang-seg-btn[data-ag-set-i18n="zh-CN"],
+html[data-ag-locale="en"] body .ag-lang-seg-btn[data-ag-set-i18n="en"] {
+  background-color: var(--primary, #D97757) !important;
+  color: var(--primary-foreground, #FFFFFF) !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+}
+
+.ag-settings-lang-switch .ag-lang-seg-btn {
+  padding-inline: 7px;
+}

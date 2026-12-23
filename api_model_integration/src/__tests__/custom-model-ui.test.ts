@@ -40,8 +40,9 @@ async function fixture(
   initialModels: Record<string, unknown>[] = [sampleModel],
   url = 'http://127.0.0.1:54321/settings',
   warnings: string[] = [],
+  locale = '',
 ) {
-  const dom = new JSDOM(`<!doctype html><html><head></head><body>${html}</body></html>`, {
+  const dom = new JSDOM(`<!doctype html><html lang="${locale}"><head></head><body>${html}</body></html>`, {
     url,
     runScripts: 'outside-only',
     pretendToBeVisual: true,
@@ -201,6 +202,60 @@ describe('Hermes standalone model settings panel in customPreload', () => {
     expect(f.document.querySelector('#zh-settings > #agy-custom-models-section')).toBeTruthy();
   });
 
+  it.each([
+    ['系統設定', '模型設定'],
+    ['設定', '模型配置'],
+    ['系統設定', '模型與用量'],
+    ['系統設定', '模型'],
+    ['系統設定', 'MCP 伺服器'],
+  ])('mounts under Traditional Chinese settings dialog %s and heading %s', async (dialog, heading) => {
+    const f = await fixture(
+      `<div role="dialog" aria-label="${dialog}"><section id="tw-settings"><h2>${heading}</h2></section></div>`,
+      [sampleModel],
+      'http://127.0.0.1:54321/settings',
+    );
+    expect(f.document.querySelector('#tw-settings > #agy-custom-models-section')).toBeTruthy();
+  });
+
+  it('does not mount on Usage pages or inside the settings sidebar', async () => {
+    const usage = await fixture(
+      '<div role="dialog" aria-label="設定"><section><h2>用量</h2></section></div>',
+      [sampleModel],
+    );
+    expect(usage.document.querySelector('#agy-custom-models-section')).toBeNull();
+    const sidebar = await fixture(
+      '<div role="dialog" aria-label="系統設定"><aside data-testid="settings-sidebar"><button>模型設定</button></aside></div>',
+      [sampleModel],
+    );
+    expect(sidebar.document.querySelector('#agy-custom-models-section')).toBeNull();
+  });
+
+  it('localizes the Hermes panel in Taiwan Traditional Chinese', async () => {
+    const f = await fixture(
+      '<div role="dialog" aria-label="系統設定"><section><h2>模型設定</h2></section></div>',
+      [sampleModel],
+      'http://127.0.0.1:54321/settings',
+      [],
+      'zh-TW',
+    );
+    const section = f.document.getElementById('agy-custom-models-section')!;
+    expect(section.textContent).toContain('Hermes 模型串接');
+    expect(section.textContent).toContain('已選模型與思考層級');
+    expect(section.textContent).toContain('供應商與金鑰');
+    expect(section.textContent).toContain('重新載入設定');
+  });
+
+  it('relocalizes an already-mounted panel when the native document locale changes', async () => {
+    const f = await fixture(
+      '<div role="dialog" aria-label="系統設定"><section><h2>模型設定</h2></section></div>',
+    );
+    expect(f.document.getElementById('agy-custom-models-section')!.textContent).toContain('提供方与密钥');
+    f.document.documentElement.lang = 'zh-TW';
+    await vi.waitFor(() =>
+      expect(f.document.getElementById('agy-custom-models-section')!.textContent).toContain('供應商與金鑰'),
+    );
+  });
+
   it('reinjects after the settings pane is replaced at the same URL and ignores unrelated panes', async () => {
     const f = await fixture(
       '<section id="settings"><h2>MCP Servers</h2><div><div><button>Refresh</button></div></div></section>',
@@ -213,6 +268,16 @@ describe('Hermes standalone model settings panel in customPreload', () => {
     await vi.waitFor(() => expect(f.document.querySelector('#new-settings #agy-custom-models-section')).toBeTruthy());
     expect(f.document.querySelectorAll('#agy-custom-models-section')).toHaveLength(1);
     expect(f.document.querySelectorAll('#agy-manager-style')).toHaveLength(1);
+  });
+
+  describe('Traditional Chinese theme-patch dictionary', () => {
+    it('is valid UTF-8 JSON with exact Simplified Chinese key parity', () => {
+      const simplified = JSON.parse(readFileSync(resolve('theme-patch/core/i18n.json'), 'utf8')) as Record<string, string>;
+      const traditional = JSON.parse(
+        readFileSync(resolve('theme-patch/core/i18n.zh-tw.json'), 'utf8'),
+      ) as Record<string, string>;
+      expect(Object.keys(traditional).sort()).toEqual(Object.keys(simplified).sort());
+    });
   });
 
   it.each(['MCP', 'MCP Servers', 'Models & Usage'])(

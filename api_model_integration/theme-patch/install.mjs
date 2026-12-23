@@ -60,7 +60,7 @@ function resolveDefaultTargetDir() {
 // ============================================================================
 function buildManifest(baseDir = __dirname) {
   const coreDir = path.join(baseDir, 'core');
-  const files = ['daemon.mjs', 'runtime.js', 'theme.css', 'i18n.json'];
+  const files = ['daemon.mjs', 'runtime.js', 'theme.css', 'i18n.json', 'i18n.zh-tw.json'];
   const entries = {};
   for (const name of files) {
     const p = path.join(coreDir, name);
@@ -926,6 +926,11 @@ async function runInstall() {
     ? JSON.parse(fs.readFileSync(userConfigPath, 'utf8'))
     : {};
   if (typeof currentCfg.enabled !== 'boolean') currentCfg.enabled = true;
+  if (!['zh-TW', 'zh-CN', 'en'].includes(currentCfg.i18nLocale)) {
+    currentCfg.i18nLocale = currentCfg.modules?.i18n === false ? 'en' : 'zh-CN';
+  }
+  if (!currentCfg.modules || typeof currentCfg.modules !== 'object') currentCfg.modules = {};
+  currentCfg.modules.i18n = currentCfg.i18nLocale !== 'en';
   if (cliChannel) {
     currentCfg.channel = cliChannel;
   } else if (!currentCfg.channel) {

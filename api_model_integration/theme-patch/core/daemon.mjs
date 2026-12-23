@@ -149,6 +149,7 @@ let activeConfig = {
   channel: 'auto',
   preset: 'native',
   darkPreset: 'native',
+  i18nLocale: 'zh-CN',
   glassOpacity: 0.56,
   iosTintColor: 'auto',
   iosTintStrength: 20,
@@ -204,6 +205,7 @@ function rebuildBundleIfNeeded() {
   const coreFiles = [
     path.join(CORE_DIR, 'theme.css'),
     path.join(CORE_DIR, 'i18n.json'),
+    path.join(CORE_DIR, 'i18n.zh-tw.json'),
     path.join(CORE_DIR, 'runtime.js')
   ];
   const userFiles = SAFE_MODE
@@ -212,6 +214,7 @@ function rebuildBundleIfNeeded() {
         path.join(USER_DIR, 'config.json'),
         path.join(USER_DIR, 'custom.css'),
         path.join(USER_DIR, 'i18n.override.json'),
+        path.join(USER_DIR, 'i18n.zh-tw.override.json'),
         path.join(USER_DIR, 'custom.js')
       ];
 
@@ -320,6 +323,12 @@ function rebuildBundleIfNeeded() {
     },
     rawModules
   );
+  const i18nLocale = ['zh-TW', 'zh-CN', 'en'].includes(userCfg.i18nLocale)
+    ? userCfg.i18nLocale
+    : modules.i18n === false
+      ? 'en'
+      : 'zh-CN';
+  modules.i18n = i18nLocale !== 'en';
   if (!DatabaseSync) {
     modules.metrics = false;
   }
@@ -358,6 +367,7 @@ function rebuildBundleIfNeeded() {
     iosTintColor,
     iosTintStrength,
     contextLimit,
+    i18nLocale,
     modules,
     themeVars,
     pricing,
@@ -375,6 +385,11 @@ function rebuildBundleIfNeeded() {
   const rawOverrideDict = !SAFE_MODE ? readJsonSafe(path.join(USER_DIR, 'i18n.override.json'), {}) : {};
   const overrideDict = normalizeOverrideDict(rawOverrideDict);
   const mergedDict = Object.assign({}, baseDict, overrideDict);
+  const traditionalDict = readJsonSafe(path.join(CORE_DIR, 'i18n.zh-tw.json'), {});
+  const traditionalOverride = !SAFE_MODE
+    ? normalizeOverrideDict(readJsonSafe(path.join(USER_DIR, 'i18n.zh-tw.override.json'), {}))
+    : {};
+  const mergedTraditionalDict = Object.assign({}, traditionalDict, overrideDict, traditionalOverride);
 
   const customJs = !SAFE_MODE && modules.customJs ? readTextSafe(path.join(USER_DIR, 'custom.js'), '') : '';
   const runtimeTemplate = readTextSafe(path.join(CORE_DIR, 'runtime.js'), '');
@@ -386,6 +401,7 @@ function rebuildBundleIfNeeded() {
     .update(baseCss)
     .update(customCss)
     .update(JSON.stringify(mergedDict))
+    .update(JSON.stringify(mergedTraditionalDict))
     .update(customJs)
     .update(
       JSON.stringify({
@@ -395,6 +411,7 @@ function rebuildBundleIfNeeded() {
         iosTintColor,
         iosTintStrength,
         modules,
+        i18nLocale,
         themeVars,
         selectors: activeConfig.selectors
       })
@@ -414,15 +431,18 @@ function rebuildBundleIfNeeded() {
     glassOpacity,
     iosTintColor,
     iosTintStrength,
+    i18nLocale,
     cssText: baseCss,
     customCss,
     themeVars,
     i18nDict: mergedDict,
+    i18nTwDict: mergedTraditionalDict,
     modules,
     selectors: activeConfig.selectors,
     config: {
       enabled,
       channel,
+      i18nLocale,
       preset,
       darkPreset,
       glassOpacity,
@@ -882,13 +902,16 @@ function computeGlobalBillingSummary(conversationsDir, currentCascadeId, current
 }
 
 function getUpstreamHealthStatus(lastTtft, isZh = true) {
+  const isTw = activeConfig.i18nLocale === 'zh-TW';
   try {
     const dumpPath = path.join(os.homedir(), '.gemini', 'antigravity', 'last_custom_400_payload.json');
     const st = fs.statSync(dumpPath, { throwIfNoEntry: false });
     if (st && Date.now() - st.mtimeMs < 90000) {
       return {
         dotClass: 'ag-status-err',
-        title: isZh
+        title: isTw
+          ? '警告：最近 90 秒內偵測到自訂模型 HTTP 400 錯誤（詳見 last_custom_400_payload.json）'
+          : isZh
           ? '警告：检测到 90 秒内发生过自定义模型 400 请求错误（详见 last_custom_400_payload.json）'
           : 'Warning: Custom model HTTP 400 error detected within last 90s (see last_custom_400_payload.json)'
       };
@@ -897,12 +920,16 @@ function getUpstreamHealthStatus(lastTtft, isZh = true) {
   if (lastTtft >= 6) {
     return {
       dotClass: 'ag-status-warn',
-      title: isZh ? `首字响应偏慢 (${lastTtft.toFixed(2)}s)` : `Slow TTFT (${lastTtft.toFixed(2)}s)`
+      title: isTw
+        ? `首字回應較慢 (${lastTtft.toFixed(2)}s)`
+        : isZh
+          ? `首字响应偏慢 (${lastTtft.toFixed(2)}s)`
+          : `Slow TTFT (${lastTtft.toFixed(2)}s)`
     };
   }
   return {
     dotClass: 'ag-status-ok',
-    title: isZh ? '上游通道响应正常' : 'Upstream healthy'
+    title: isTw ? '上游連線正常' : isZh ? '上游通道响应正常' : 'Upstream healthy'
   };
 }
 
@@ -1215,7 +1242,7 @@ function escapeHtml(str) {
 let lastKnownModelName = '默认模型';
 
 function formatDisplayModelName(rawName, isZh = true) {
-  const fallback = isZh ? '默认模型' : 'Default Model';
+  const fallback = isZh ? (activeConfig.i18nLocale === 'zh-TW' ? '預設模型' : '默认模型') : 'Default Model';
   let s = String(rawName || '').trim();
   if (!s) return fallback;
   s = s.replace(/\(\s*([^()]+?)\s*-\s*(?:xhigh|extra|high|medium|low|minimal|thinking)\s*\)/gi, '($1)');
@@ -1225,31 +1252,38 @@ function formatDisplayModelName(rawName, isZh = true) {
 }
 
 function buildTooltipHeaderHtml(healthDotClass, rawModelLabel, priceTitle, modelLabel, isZh = true) {
-  const modeAria = isZh ? '切换浅色/深色模式' : 'Toggle light/dark mode';
-  const lightTitle = isZh ? '浅色模式' : 'Light mode';
-  const darkTitle = isZh ? '深色模式' : 'Dark mode';
-  const nativeLbl = isZh ? '原生' : 'Native';
-  const warmLbl = isZh ? '暖橙' : 'Warm';
-  const iceLbl = isZh ? '冰蓝' : 'Ice';
-  const grayLbl = isZh ? '炭灰' : 'Gray';
-  const blueLbl = isZh ? '深蓝' : 'Blue';
-  const langTitle = isZh ? '切换为原版英文界面 (English)' : '切换为简体中文界面 (Chinese)';
-  const langText = isZh ? '中' : 'EN';
+  const locale = activeConfig.i18nLocale;
+  const isTw = locale === 'zh-TW';
+  const modeAria = isTw ? '切換淺色／深色模式' : isZh ? '切换浅色/深色模式' : 'Toggle light/dark mode';
+  const lightTitle = isTw ? '淺色模式' : isZh ? '浅色模式' : 'Light mode';
+  const darkTitle = isTw ? '深色模式' : isZh ? '深色模式' : 'Dark mode';
+  const nativeLbl = isTw ? '預設' : isZh ? '原生' : 'Native';
+  const warmLbl = isTw ? '暖橘' : isZh ? '暖橙' : 'Warm';
+  const iceLbl = isTw ? '冰藍' : isZh ? '冰蓝' : 'Ice';
+  const grayLbl = isTw ? '炭灰' : isZh ? '炭灰' : 'Gray';
+  const blueLbl = isTw ? '深藍' : isZh ? '深蓝' : 'Blue';
+  const langTitle = locale === 'zh-TW' ? '切換介面語言' : locale === 'zh-CN' ? '切换界面语言' : 'Cycle interface language';
+  const langText = locale === 'zh-TW' ? '繁' : locale === 'zh-CN' ? '简' : 'EN';
   const modeToggleHtml = `<span class="ag-tt-mode-switch" role="group" aria-label="${modeAria}"><button type="button" class="ag-tt-mode-btn" data-ag-set-theme-mode="light" title="${lightTitle}" aria-label="${lightTitle}"><svg viewBox="0 -960 960 960" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M565-395q35-35 35-85t-35-85t-85-35t-85,35t-35,85t35,85t85,35t85-35ZM352.54-352.54Q300-405.08 300-480t52.54-127.46T480-660t127.46,52.54T660-480T607.46-352.54T480-300T352.54-352.54ZM200-450H50v-60H200v60Zm710,0H760v-60H910v60ZM450-760V-910h60v150H450Zm0,710V-200h60V-50H450ZM262.92-656.92l-93.69-90.46l42.38-44.38l90.23,92.69l-38.92,42.15ZM748.38-168.23l-90.85-93.31l39.54-41.54l93.69,90.46l-42.38,44.38ZM656.92-697.08l90.46-93.69l44.38,42.38l-92.69,90.23l-42.15-38.92ZM168.23-211.62l93.31-90.85l40.77,39.54l-90.08,94.08l-44-42.77ZM480-480Z"/></svg></button><button type="button" class="ag-tt-mode-btn" data-ag-set-theme-mode="dark" title="${darkTitle}" aria-label="${darkTitle}"><svg viewBox="0 -960 960 960" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M481.15-140q-141.67,0-240.83-99.17T141.16-480q0-135.77 92.11-232.88T458.84-818.08q8.61,0 16.92,0.62t16.31,1.85Q461.46-787 443.31-746.46T425.15-660q0,98.33 68.83,167.17T661.15-424q46.54,0 86.77-18.15t68.46-48.77q1.23,8 1.85,16.31t0.62,16.92q-7.69,133.46-104.81,225.57T481.15-140Zm0-60q88,0 158-48.5t102-126.5q-20,5-40,8t-40,3q-123,0-209.5-86.5T365.15-660q0-20 3-40t8-40q-78,32-126.5,102t-48.5,158q0,116 82,198t198,82Zm-10-270Z"/></svg></button></span>`;
   const langToggleHtml = `<button type="button" class="ag-tt-lang-btn" data-ag-toggle-i18n="1" title="${langTitle}" aria-label="${langTitle}">${langText}</button>`;
   return `<div class="ag-tt-hdr"><span class="ag-tt-badge" title="${escapeHtml(rawModelLabel + ' · ' + priceTitle)}"><span class="ag-status-dot ${healthDotClass}"></span>${escapeHtml(modelLabel)}</span><span class="ag-tt-hdr-right"><span class="ag-tt-preset-group ag-preset-light-only"><button type="button" class="ag-tt-preset-btn" data-ag-set-preset="native">${nativeLbl}</button><button type="button" class="ag-tt-preset-btn" data-ag-set-preset="ios-27-mono">ios27</button><button type="button" class="ag-tt-preset-btn" data-ag-set-preset="warm-paper">${warmLbl}</button><button type="button" class="ag-tt-preset-btn" data-ag-set-preset="ice-blue">${iceLbl}</button></span><span class="ag-tt-preset-group ag-preset-dark-only"><button type="button" class="ag-tt-preset-btn" data-ag-set-dark-preset="native">${nativeLbl}</button><button type="button" class="ag-tt-preset-btn" data-ag-set-dark-preset="ios-27-mono">ios27</button><button type="button" class="ag-tt-preset-btn" data-ag-set-dark-preset="dark-gray">${grayLbl}</button><button type="button" class="ag-tt-preset-btn" data-ag-set-dark-preset="dark-blue">${blueLbl}</button></span>${modeToggleHtml}${langToggleHtml}</span></div>`;
 }
 
 function buildZeroMetricsPayload(cascadeId, conversationsDir, modelHint = '', sig = 'zero') {
-  const isZh = activeConfig.modules?.i18n !== false;
+  const isZh = activeConfig.i18nLocale !== 'en';
+  const isTw = activeConfig.i18nLocale === 'zh-TW';
   const contextLimitTokens = activeConfig.contextLimit || 512000;
   const kBase = contextLimitTokens % 1000 === 0 ? 1000 : (contextLimitTokens % 1024 === 0 && contextLimitTokens >= 65536 ? 1024 : 1000);
   const totalK = contextLimitTokens / kBase;
-  const defaultModelName = isZh ? '默认模型' : 'Default Model';
-  const rawModelLabel = String(modelHint || lastKnownModelName || defaultModelName).trim() || defaultModelName;
+  const defaultModelName = isTw ? '預設模型' : isZh ? '默认模型' : 'Default Model';
+  const rawModelLabel =
+    String(modelHint || (lastKnownModelName === '默认模型' ? defaultModelName : lastKnownModelName) || defaultModelName).trim() ||
+    defaultModelName;
   const modelLabel = formatDisplayModelName(rawModelLabel, isZh);
   const priceSpec = resolveModelSpec(rawModelLabel);
-  const priceTitle = isZh
+  const priceTitle = isTw
+    ? `預估單價($/1M)：輸入 $${priceSpec.in} · 快取 $${priceSpec.cache} · 輸出 $${priceSpec.out}`
+    : isZh
     ? `估算单价($/1M): 输入 $${priceSpec.in} · 缓存 $${priceSpec.cache} · 输出 $${priceSpec.out}`
     : `Est. Price ($/1M): In $${priceSpec.in} · Cache $${priceSpec.cache} · Out $${priceSpec.out}`;
   const health = getUpstreamHealthStatus(0, isZh);
@@ -1269,14 +1303,20 @@ function buildZeroMetricsPayload(cascadeId, conversationsDir, modelHint = '', si
   const tooltipHtml = [
     buildTooltipHeaderHtml(health.dotClass, rawModelLabel, priceTitle, modelLabel, isZh),
     isZh
-      ? `<div class="ag-tt-row" title="当前空白对话尚未发起请求"><span class="ag-tt-lbl">响应速率</span><span class="ag-tt-val">实时 0.0 tok/s · 平均 0.0 tok/s · 首字延迟 0.00s</span></div>`
+      ? isTw
+        ? `<div class="ag-tt-row" title="目前尚未在此對話中傳送請求"><span class="ag-tt-lbl">回應速度</span><span class="ag-tt-val">即時 0.0 tok/s · 平均 0.0 tok/s · 首字延遲 0.00s</span></div>`
+        : `<div class="ag-tt-row" title="当前空白对话尚未发起请求"><span class="ag-tt-lbl">响应速率</span><span class="ag-tt-val">实时 0.0 tok/s · 平均 0.0 tok/s · 首字延迟 0.00s</span></div>`
       : `<div class="ag-tt-row" title="No requests sent in this conversation yet"><span class="ag-tt-lbl">Speed</span><span class="ag-tt-val">Live 0.0 tok/s · Avg 0.0 tok/s · TTFT 0.00s</span></div>`,
     isZh
-      ? `<div class="ag-tt-row ag-tt-sec-row"><span class="ag-tt-lbl">压缩水位</span><span class="ag-tt-val">0k / ${fmtKInt(totalK)} (<span class="ag-ctx-ok">0%</span>) · 剩余容量 ${fmtKDec(totalK)}</span></div>`
+      ? isTw
+        ? `<div class="ag-tt-row ag-tt-sec-row"><span class="ag-tt-lbl">上下文用量</span><span class="ag-tt-val">0k / ${fmtKInt(totalK)} (<span class="ag-ctx-ok">0%</span>) · 剩餘容量 ${fmtKDec(totalK)}</span></div>`
+        : `<div class="ag-tt-row ag-tt-sec-row"><span class="ag-tt-lbl">压缩水位</span><span class="ag-tt-val">0k / ${fmtKInt(totalK)} (<span class="ag-ctx-ok">0%</span>) · 剩余容量 ${fmtKDec(totalK)}</span></div>`
       : `<div class="ag-tt-row ag-tt-sec-row"><span class="ag-tt-lbl">Context</span><span class="ag-tt-val">0k / ${fmtKInt(totalK)} (<span class="ag-ctx-ok">0%</span>) · Remaining ${fmtKDec(totalK)}</span></div>`,
     `<div class="ag-tt-bar"></div>`,
     isZh
-      ? `<div class="ag-tt-row ag-tt-subrow"><span class="ag-tt-lbl">缓存构成</span><span class="ag-tt-val"><span class="ag-dot ag-dot-cache"></span>缓存命中 0k (0.0%) · <span class="ag-dot ag-ctx-ok"></span>新增输入 0k · 累计命中率 0.0%</span></div>`
+      ? isTw
+        ? `<div class="ag-tt-row ag-tt-subrow"><span class="ag-tt-lbl">快取組成</span><span class="ag-tt-val"><span class="ag-dot ag-dot-cache"></span>快取命中 0k (0.0%) · <span class="ag-dot ag-ctx-ok"></span>新增輸入 0k · 工作階段命中率 0.0%</span></div>`
+        : `<div class="ag-tt-row ag-tt-subrow"><span class="ag-tt-lbl">缓存构成</span><span class="ag-tt-val"><span class="ag-dot ag-dot-cache"></span>缓存命中 0k (0.0%) · <span class="ag-dot ag-ctx-ok"></span>新增输入 0k · 累计命中率 0.0%</span></div>`
       : `<div class="ag-tt-row ag-tt-subrow"><span class="ag-tt-lbl">Cache</span><span class="ag-tt-val"><span class="ag-dot ag-dot-cache"></span>Cached 0k (0.0%) · <span class="ag-dot ag-ctx-ok"></span>New input 0k · Session hit 0.0%</span></div>`,
     buildBillingTooltipRowHtml(0, 0, globalBill, isZh)
   ].join('');
@@ -1285,7 +1325,7 @@ function buildZeroMetricsPayload(cascadeId, conversationsDir, modelHint = '', si
     cascadeId,
     hasData: true,
     isZeroState: true,
-    sig: `${sig}|zh:${isZh ? 1 : 0}|m:${rawModelLabel}|g:${globalBill.todayKey}:${globalBill.todayCost.toFixed(4)}:${globalBill.todaySaved.toFixed(4)}`,
+    sig: `${sig}|locale:${activeConfig.i18nLocale}|m:${rawModelLabel}|g:${globalBill.todayKey}:${globalBill.todayCost.toFixed(4)}:${globalBill.todaySaved.toFixed(4)}`,
     inlineHtml,
     tooltipHtml
   };
@@ -1293,6 +1333,9 @@ function buildZeroMetricsPayload(cascadeId, conversationsDir, modelHint = '', si
 
 function buildBillingTooltipRowHtml(totalCost, totalSaved, globalBill, isZh = true) {
   if (isZh) {
+    if (activeConfig.i18nLocale === 'zh-TW') {
+      return `<div class="ag-tt-row ag-tt-sec-row"><span class="ag-tt-lbl">累計費用</span><span class="ag-tt-val">本次對話 <strong class="ag-tt-bill-total">${fmtCost(totalCost)}</strong>（<span class="ag-tt-saved">已節省 ${fmtCost(totalSaved)}</span>） · 今日 <strong class="ag-tt-bill-total">${fmtCost(globalBill.todayCost)}</strong>（<span class="ag-tt-saved">已節省 ${fmtCost(globalBill.todaySaved)}</span>）</span></div>`;
+    }
     return `<div class="ag-tt-row ag-tt-sec-row"><span class="ag-tt-lbl">累计费用</span><span class="ag-tt-val">本对话 <strong class="ag-tt-bill-total">${fmtCost(totalCost)}</strong>（<span class="ag-tt-saved">已省 ${fmtCost(totalSaved)}</span>） · 今日 <strong class="ag-tt-bill-total">${fmtCost(globalBill.todayCost)}</strong>（<span class="ag-tt-saved">已省 ${fmtCost(globalBill.todaySaved)}</span>）</span></div>`;
   }
   return `<div class="ag-tt-row ag-tt-sec-row"><span class="ag-tt-lbl">Cost</span><span class="ag-tt-val">Chat <strong class="ag-tt-bill-total">${fmtCost(totalCost)}</strong> (<span class="ag-tt-saved">Saved ${fmtCost(totalSaved)}</span>) · Today <strong class="ag-tt-bill-total">${fmtCost(globalBill.todayCost)}</strong> (<span class="ag-tt-saved">Saved ${fmtCost(globalBill.todaySaved)}</span>)</span></div>`;
@@ -1350,7 +1393,8 @@ function parseGenMetadataRow(r, stepUuidTs = null) {
 function parseConversationMetrics(cascadeId, conversationsDir, modelHint = '') {
   if (!DatabaseSync) return null;
   if (!cascadeId) return null;
-  const isZh = activeConfig.modules?.i18n !== false;
+  const isZh = activeConfig.i18nLocale !== 'en';
+  const isTw = activeConfig.i18nLocale === 'zh-TW';
   if (cascadeId === '__home__' || !/^[0-9a-f-]{36}$/i.test(cascadeId)) {
     return buildZeroMetricsPayload(cascadeId, conversationsDir, modelHint, 'home');
   }
@@ -1359,7 +1403,7 @@ function parseConversationMetrics(cascadeId, conversationsDir, modelHint = '') {
   if (!sig) return buildZeroMetricsPayload(cascadeId, conversationsDir, modelHint, 'nosig');
 
   const cached = metricsCache.get(dbPath);
-  if (cached && cached.sig === sig && cached.isZh === isZh && !cached.payload?.isZeroState) {
+  if (cached && cached.sig === sig && cached.isZh === isZh && cached.locale === activeConfig.i18nLocale && !cached.payload?.isZeroState) {
     const globalBill = computeGlobalBillingSummary(
       conversationsDir,
       cascadeId,
@@ -1597,15 +1641,23 @@ function parseConversationMetrics(cascadeId, conversationsDir, modelHint = '') {
     }
 
     const priceSpec = last.priceSpec || resolveModelSpec(lastRawModelLabel);
-    const priceTitle = isZh
+    const priceTitle = isTw
+      ? `預估單價($/1M)：輸入 $${priceSpec.in} · 快取 $${priceSpec.cache} · 輸出 $${priceSpec.out}`
+      : isZh
       ? `估算单价($/1M): 输入 $${priceSpec.in} · 缓存 $${priceSpec.cache} · 输出 $${priceSpec.out}`
       : `Est. Price ($/1M): In $${priceSpec.in} · Cache $${priceSpec.cache} · Out $${priceSpec.out}`;
-    const speedTitle = isZh
+    const speedTitle = isTw
+      ? `${streamTps > 0 && streamTps <= 600 ? `串流 ${streamTps.toFixed(1)} tok/s · ` : ''}端對端 ${e2eTps.toFixed(1)} tok/s · 串流耗時 ${last.stream.toFixed(2)}s · 單次輸出 ${fmtNum(last.outTok)} tok`
+      : isZh
       ? `${streamTps > 0 && streamTps <= 600 ? `流式 ${streamTps.toFixed(1)} tok/s · ` : ''}端到端 ${e2eTps.toFixed(1)} tok/s · 流式耗时 ${last.stream.toFixed(2)}s · 单步输出 ${fmtNum(last.outTok)} tok`
       : `${streamTps > 0 && streamTps <= 600 ? `Stream ${streamTps.toFixed(1)} tok/s · ` : ''}E2E ${e2eTps.toFixed(1)} tok/s · Stream dur ${last.stream.toFixed(2)}s · Last out ${fmtNum(last.outTok)} tok`;
 
     const health = getUpstreamHealthStatus(last.ttft, isZh);
-    const remainLabel = isZh
+    const remainLabel = isTw
+      ? ctxPct >= 88
+        ? `<span class="ag-ctx-crit">即將觸發壓縮 · 剩餘容量 ${fmtKDec(remainK)}</span>`
+        : `剩餘容量 ${fmtKDec(remainK)}`
+      : isZh
       ? ctxPct >= 88
         ? `<span class="ag-ctx-crit">即将触发压缩 · 剩余容量 ${fmtKDec(remainK)}</span>`
         : `剩余容量 ${fmtKDec(remainK)}`
@@ -1638,14 +1690,20 @@ function parseConversationMetrics(cascadeId, conversationsDir, modelHint = '') {
     const tooltipPrefixHtml = [
       buildTooltipHeaderHtml(health.dotClass, lastRawModelLabel, priceTitle, lastModelLabel, isZh),
       isZh
-        ? `<div class="ag-tt-row" title="${escapeHtml(speedTitle)}"><span class="ag-tt-lbl">响应速率</span><span class="ag-tt-val">实时 ${displayTps.toFixed(1)} tok/s · 平均 ${turnAvgTps.toFixed(1)} tok/s · 首字延迟 ${last.ttft.toFixed(2)}s</span></div>`
+        ? isTw
+          ? `<div class="ag-tt-row" title="${escapeHtml(speedTitle)}"><span class="ag-tt-lbl">回應速度</span><span class="ag-tt-val">即時 ${displayTps.toFixed(1)} tok/s · 平均 ${turnAvgTps.toFixed(1)} tok/s · 首字延遲 ${last.ttft.toFixed(2)}s</span></div>`
+          : `<div class="ag-tt-row" title="${escapeHtml(speedTitle)}"><span class="ag-tt-lbl">响应速率</span><span class="ag-tt-val">实时 ${displayTps.toFixed(1)} tok/s · 平均 ${turnAvgTps.toFixed(1)} tok/s · 首字延迟 ${last.ttft.toFixed(2)}s</span></div>`
         : `<div class="ag-tt-row" title="${escapeHtml(speedTitle)}"><span class="ag-tt-lbl">Speed</span><span class="ag-tt-val">Live ${displayTps.toFixed(1)} tok/s · Avg ${turnAvgTps.toFixed(1)} tok/s · TTFT ${last.ttft.toFixed(2)}s</span></div>`,
       isZh
-        ? `<div class="ag-tt-row ag-tt-sec-row"><span class="ag-tt-lbl">压缩水位</span><span class="ag-tt-val">${fmtKDec(usedK)} / ${fmtKInt(totalK)} (<span class="${ctxClass}">${ctxPct}%</span>) · ${remainLabel}</span></div>`
+        ? isTw
+          ? `<div class="ag-tt-row ag-tt-sec-row"><span class="ag-tt-lbl">上下文用量</span><span class="ag-tt-val">${fmtKDec(usedK)} / ${fmtKInt(totalK)} (<span class="${ctxClass}">${ctxPct}%</span>) · ${remainLabel}</span></div>`
+          : `<div class="ag-tt-row ag-tt-sec-row"><span class="ag-tt-lbl">壓縮水位</span><span class="ag-tt-val">${fmtKDec(usedK)} / ${fmtKInt(totalK)} (<span class="${ctxClass}">${ctxPct}%</span>) · ${remainLabel}</span></div>`
         : `<div class="ag-tt-row ag-tt-sec-row"><span class="ag-tt-lbl">Context</span><span class="ag-tt-val">${fmtKDec(usedK)} / ${fmtKInt(totalK)} (<span class="${ctxClass}">${ctxPct}%</span>) · ${remainLabel}</span></div>`,
       `<div class="ag-tt-bar">${barSegments.join('')}</div>`,
       isZh
-        ? `<div class="ag-tt-row ag-tt-subrow"><span class="ag-tt-lbl">缓存构成</span><span class="ag-tt-val"><span class="ag-dot ag-dot-cache"></span>缓存命中 ${fmtKDec(cacheK)} (${lastCacheRate}%) · <span class="ag-dot ${ctxClass}"></span>新增输入 ${fmtKDec(newK)} · 累计命中率 ${sessionCacheRate}%</span></div>`
+        ? isTw
+          ? `<div class="ag-tt-row ag-tt-subrow"><span class="ag-tt-lbl">快取組成</span><span class="ag-tt-val"><span class="ag-dot ag-dot-cache"></span>快取命中 ${fmtKDec(cacheK)} (${lastCacheRate}%) · <span class="ag-dot ${ctxClass}"></span>新增輸入 ${fmtKDec(newK)} · 工作階段命中率 ${sessionCacheRate}%</span></div>`
+          : `<div class="ag-tt-row ag-tt-subrow"><span class="ag-tt-lbl">缓存构成</span><span class="ag-tt-val"><span class="ag-dot ag-dot-cache"></span>缓存命中 ${fmtKDec(cacheK)} (${lastCacheRate}%) · <span class="ag-dot ${ctxClass}"></span>新增输入 ${fmtKDec(newK)} · 累计命中率 ${sessionCacheRate}%</span></div>`
         : `<div class="ag-tt-row ag-tt-subrow"><span class="ag-tt-lbl">Cache</span><span class="ag-tt-val"><span class="ag-dot ag-dot-cache"></span>Cached ${fmtKDec(cacheK)} (${lastCacheRate}%) · <span class="ag-dot ${ctxClass}"></span>New input ${fmtKDec(newK)} · Session hit ${sessionCacheRate}%</span></div>`
     ].join('');
     const tooltipHtml = tooltipPrefixHtml + buildBillingTooltipRowHtml(totalCost, totalSaved, globalBill, isZh);
@@ -1660,6 +1718,7 @@ function parseConversationMetrics(cascadeId, conversationsDir, modelHint = '') {
     setMetricsCache(dbPath, {
       sig,
       isZh,
+      locale: activeConfig.i18nLocale,
       billSig,
       totalCost,
       totalSaved,
@@ -1846,12 +1905,12 @@ function attachTarget(target, endpoint) {
         if (!activeCascadeId) return;
 
         // 先在 Node 本地通过 statSync 检查 .db/.db-wal 签名，未变化则 0 WebSocket 通信直接返回
-        const isZhFlag = activeConfig.modules?.i18n !== false ? 1 : 0;
+        const localeFlag = activeConfig.i18nLocale || (activeConfig.modules?.i18n !== false ? 'zh-CN' : 'en');
         const sig =
           activeCascadeId === '__home__'
             ? `home|m:${activeModelHint}`
             : getDbSignature(activeCascadeId, endpoint.conversationsDir) || `empty|m:${activeModelHint}`;
-        const sessionKey = `${activeCascadeId}@${sig}|d:${getLocalDayKey()}|gv:${globalBillVersion}|zh:${isZhFlag}`;
+        const sessionKey = `${activeCascadeId}@${sig}|d:${getLocalDayKey()}|gv:${globalBillVersion}|locale:${localeFlag}`;
         if (!force && sessionKey === lastPushedHash) return;
 
         const payload = parseConversationMetrics(activeCascadeId, endpoint.conversationsDir, activeModelHint);
@@ -1869,7 +1928,7 @@ function attachTarget(target, endpoint) {
           expression: `window.__ag_render_metrics && window.__ag_render_metrics(${JSON.stringify(payload)})`,
           returnByValue: false
         });
-        lastPushedHash = `${activeCascadeId}@${sig}|d:${getLocalDayKey()}|gv:${globalBillVersion}|zh:${isZhFlag}`;
+        lastPushedHash = `${activeCascadeId}@${sig}|d:${getLocalDayKey()}|gv:${globalBillVersion}|locale:${localeFlag}`;
       };
 
       const checkAndInject = async () => {
@@ -1928,15 +1987,20 @@ function attachTarget(target, endpoint) {
           if (msg.method === 'Runtime.bindingCalled' && msg.params?.name === '__agRequestMetrics') {
             const rawPayload = String(msg.params.payload || '').trim();
             if (rawPayload.startsWith('i18n:')) {
-              const nextI18n = rawPayload.slice('i18n:'.length).trim() === 'true';
+              const requested = rawPayload.slice('i18n:'.length).trim();
+              const nextLocale = requested === 'true' ? 'zh-CN' : requested === 'false' ? 'en' : requested;
+              if (!['zh-TW', 'zh-CN', 'en'].includes(nextLocale)) return;
+              const nextI18n = nextLocale !== 'en';
               syncWriteUserConfig((curCfg) => {
                 if (!curCfg.modules || typeof curCfg.modules !== 'object') {
                   curCfg.modules = {};
                 }
-                if (curCfg.modules.i18n === nextI18n) return false;
+                if (curCfg.i18nLocale === nextLocale && curCfg.modules.i18n === nextI18n) return false;
+                curCfg.i18nLocale = nextLocale;
                 curCfg.modules.i18n = nextI18n;
                 return true;
               });
+              activeConfig.i18nLocale = nextLocale;
               if (activeConfig.modules && typeof activeConfig.modules === 'object') {
                 activeConfig.modules.i18n = nextI18n;
               }
