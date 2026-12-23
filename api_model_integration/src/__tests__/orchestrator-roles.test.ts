@@ -927,14 +927,20 @@ describe('non-Pro Mendel & catalog helpers', () => {
       }
     }
     const nativeFetch = vi.fn(async (url: string) => {
-      if (String(url).includes('zh-CN.json')) {
+      const requestUrl = new URL(String(url), 'http://127.0.0.1/');
+      if (
+        ['127.0.0.1', 'localhost', '::1'].includes(requestUrl.hostname) &&
+        /\/i18n\/zh-(?:CN|TW|Hant)\.json/i.test(requestUrl.pathname)
+      ) {
+        const traditional = /zh-(?:TW|Hant)\.json/i.test(requestUrl.pathname);
         return new Response(
           JSON.stringify({
-            a: { message: '编排器模型' },
-            b: { message: '执行器模型' },
+            a: { message: traditional ? '協調器模型' : '编排器模型' },
+            b: { message: traditional ? '執行器模型' : '执行器模型' },
             c: { message: 'Loading PDF viewer' },
             d: { message: '其他正常' },
-            e: { message: '将常规步骤交由更快的执行器处理。' },
+            e: { message: traditional ? '將常規步驟交由更快的執行器處理。' : '将常规步骤交由更快的执行器处理。' },
+            f: { message: 'Happy holidays.' },
             '7804136739694774178': { message: '高' },
             '6677704110634258611': { message: '极高' },
             '8994862757688248838': { message: '低' },
@@ -1032,9 +1038,26 @@ describe('non-Pro Mendel & catalog helpers', () => {
     expect(patchedJson['5696981899281314975'].message).toBe('None');
     expect(patchedJson['6538099442894763933'].message).toBe('Beta');
 
-    // 3) Non-matching URLs pass through untouched
+    // 3) Traditional Chinese catalogs retain native names and receive localized fill strings.
+    for (const path of ['/i18n/zh-TW.json', '/i18n/zh-Hant.json']) {
+      const traditionalRes = await (mainWindow.fetch as typeof fetch)(path);
+      const traditionalJson = (await traditionalRes.json()) as Record<string, { message: string }>;
+      expect(traditionalJson.a.message).toBe('Orchestrator 模型');
+      expect(traditionalJson.b.message).toBe('Executor 模型');
+      expect(traditionalJson.c.message).toBe('正在載入 PDF 檢視器');
+      expect(traditionalJson.e.message).toBe('將常規步驟交由更快的 Executor 處理。');
+      expect(traditionalJson.f.message).toBe('佳節愉快。');
+      expect(traditionalJson['7804136739694774178'].message).toBe('High');
+      expect(traditionalJson['6538099442894763933'].message).toBe('Beta');
+    }
+
+    // 4) Non-catalog and non-loopback URLs pass through untouched
     const otherRes = await (mainWindow.fetch as typeof fetch)('/api/other');
     expect(await otherRes.json()).toEqual({ keep: true });
+    const unrelatedJson = await (mainWindow.fetch as typeof fetch)('/assets/zh-TW.json');
+    expect(await unrelatedJson.json()).toEqual({ keep: true });
+    const remoteCatalog = await (mainWindow.fetch as typeof fetch)('https://example.com/i18n/zh-TW.json');
+    expect(await remoteCatalog.json()).toEqual({ keep: true });
   });
 
   it('mergeCloudCodeCatalog skips synthetic container on Pro catalogs and avoids placeholder collisions on non-Pro', () => {

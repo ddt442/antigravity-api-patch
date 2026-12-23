@@ -611,6 +611,19 @@ const MENDEL_POLLER_CAPTURE_SCRIPT = `(function () {
         'A holiday reset, on us': '为您送上节日额度重置礼遇',
         'Your Gemini usage limits have been reset!': '您的 Gemini 用量限额已重置！'
       };
+      var zhTwExactMap = {
+        'Loading PDF viewer': '正在載入 PDF 檢視器',
+        'Unable to load PDF viewer.': '無法載入 PDF 檢視器。',
+        'Got it': '知道了',
+        'Enjoy the reset!': '好好享受重置後的額度！',
+        'Happy holidays.': '佳節愉快。',
+        'Enjoy the reset! Happy holidays.': '好好享受重置後的額度！佳節愉快。',
+        'Hide holiday hat': '隱藏節慶帽子',
+        'Holiday gift': '節慶好禮',
+        'Holiday reset gift': '節慶額度重置好禮',
+        'A holiday reset, on us': '我們為您準備了節慶額度重置好禮',
+        'Your Gemini usage limits have been reset!': '您的 Gemini 使用額度已重置！'
+      };
       var zhCnIdOverrides = {
         '5696981899281314975': 'None',
         '8994862757688248838': 'Low',
@@ -621,24 +634,25 @@ const MENDEL_POLLER_CAPTURE_SCRIPT = `(function () {
         '568011029262335217': 'Max',
         '6538099442894763933': 'Beta'
       };
-      var patchZhCnText = function (text, key) {
+      var patchCatalogText = function (text, key, locale) {
         if (key && Object.prototype.hasOwnProperty.call(zhCnIdOverrides, key)) return zhCnIdOverrides[key];
         if (typeof text !== 'string' || !text) return text;
-        if (zhCnExactMap[text]) return zhCnExactMap[text];
+        var exactMap = locale === 'zh-CN' ? zhCnExactMap : zhTwExactMap;
+        if (exactMap[text]) return exactMap[text];
         var out = text;
-        if (out.indexOf('编排器') !== -1) {
-          out = out.replace(/编排器(?=[\\u4e00-\\u9fff])/g, 'Orchestrator ').replace(/编排器/g, 'Orchestrator');
+        if (/编排器|編排器|協調器/.test(out)) {
+          out = out.replace(/(编排器|編排器|協調器)(?=[\\u3400-\\u9fff])/g, 'Orchestrator ').replace(/编排器|編排器|協調器/g, 'Orchestrator');
         }
-        if (out.indexOf('执行器') !== -1) {
+        if (/执行器|執行器/.test(out)) {
           out = out
-            .replace(/([\\u4e00-\\u9fff])执行器(?=[\\u4e00-\\u9fff])/g, '$1 Executor ')
-            .replace(/([\\u4e00-\\u9fff])执行器/g, '$1 Executor')
-            .replace(/执行器(?=[\\u4e00-\\u9fff])/g, 'Executor ')
-            .replace(/执行器/g, 'Executor');
+            .replace(/([\\u3400-\\u9fff])(执行器|執行器)(?=[\\u3400-\\u9fff])/g, '$1 Executor ')
+            .replace(/([\\u3400-\\u9fff])(执行器|執行器)/g, '$1 Executor')
+            .replace(/(执行器|執行器)(?=[\\u3400-\\u9fff])/g, 'Executor ')
+            .replace(/执行器|執行器/g, 'Executor');
         }
         return out;
       };
-      var isZhCnCatalogUrl = function (input) {
+      var getCatalogLocale = function (input) {
         try {
           var raw =
             typeof input === 'string'
@@ -648,7 +662,7 @@ const MENDEL_POLLER_CAPTURE_SCRIPT = `(function () {
                 : input && typeof input.url === 'string'
                   ? input.url
                   : String(input || '');
-          if (!raw) return false;
+          if (!raw) return null;
           var base = (window.location && window.location.href) || 'http://127.0.0.1/';
           var UrlCtor = window.URL || (typeof URL === 'function' ? URL : null);
           if (UrlCtor) {
@@ -659,11 +673,21 @@ const MENDEL_POLLER_CAPTURE_SCRIPT = `(function () {
               u.hostname !== '::1' &&
               u.hostname !== '[::1]'
             ) {
-              return false;
+              return null;
             }
-            return (u.pathname || '').toLowerCase().slice(-16) === '/i18n/zh-cn.json';
+            var pathname = (u.pathname || '').toLowerCase();
+            return pathname.endsWith('/i18n/zh-cn.json')
+              ? 'zh-CN'
+              : pathname.endsWith('/i18n/zh-tw.json') || pathname.endsWith('/i18n/zh-hant.json')
+                ? 'zh-TW'
+                : null;
           }
-          return raw.split('?')[0].toLowerCase().slice(-16) === '/i18n/zh-cn.json';
+          var path = raw.split('?')[0].toLowerCase();
+          return path.endsWith('/i18n/zh-cn.json')
+            ? 'zh-CN'
+            : path.endsWith('/i18n/zh-tw.json') || path.endsWith('/i18n/zh-hant.json')
+              ? 'zh-TW'
+              : null;
         } catch (_e) {
           return false;
         }
@@ -671,7 +695,8 @@ const MENDEL_POLLER_CAPTURE_SCRIPT = `(function () {
       window.fetch = function (input, init) {
         var args = arguments;
         var p = origFetch.apply(this, args);
-        if (!isZhCnCatalogUrl(input)) return p;
+        var locale = getCatalogLocale(input);
+        if (!locale) return p;
         return Promise.resolve(p).then(function (res) {
           if (!res || !res.ok || typeof res.clone !== 'function') return res;
           return res.clone().json().then(
@@ -682,13 +707,13 @@ const MENDEL_POLLER_CAPTURE_SCRIPT = `(function () {
                 if (!Object.prototype.hasOwnProperty.call(data, k)) continue;
                 var entry = data[k];
                 if (typeof entry === 'string') {
-                  var nextStr = patchZhCnText(entry, k);
+                  var nextStr = patchCatalogText(entry, k, locale);
                   if (nextStr !== entry) {
                     data[k] = nextStr;
                     changed = true;
                   }
                 } else if (entry && typeof entry === 'object' && typeof entry.message === 'string') {
-                  var nextMsg = patchZhCnText(entry.message, k);
+                  var nextMsg = patchCatalogText(entry.message, k, locale);
                   if (nextMsg !== entry.message) {
                     entry.message = nextMsg;
                     changed = true;
@@ -764,16 +789,452 @@ window.addEventListener('DOMContentLoaded', () => {
   const providerChatOnlyFilter = new Map<string, boolean>();
   const customModelsCache: { models: HermesModelSummary[]; ts: number } = { models: [], ts: 0 };
 
+  const traditionalPhraseMap: Record<string, string> = {
+    '系统设置': '系統設定',
+    '模型接入': '模型串接',
+    '本地独立配置': '本機獨立設定',
+    '已选模型与思考等级': '已選模型與思考層級',
+    '提供方与密钥': '供應商與金鑰',
+    '重新加载配置': '重新載入設定',
+    '采用 Hermes 同构声明式配置，完全独立运行于本地 Antigravity 目录（支持填 Key 自动识别模型与原生多档思考切换）。':
+      '採用與 Hermes 一致的宣告式設定，完全獨立於本機 Antigravity 目錄執行（支援填入 Key 自動辨識模型與原生多層級思考切換）。',
+    '打开 hermes_models.yaml': '開啟 hermes_models.yaml',
+    '打开 .env 密钥文件': '開啟 .env 金鑰檔案',
+    '搜索已启用模型名称或 ID...': '搜尋已啟用模型名稱或 ID…',
+    '搜索提供方': '搜尋供應商',
+    '当前未启用任何自定义模型': '目前尚未啟用任何自訂模型',
+    '没有匹配搜索条件的模型。': '找不到符合搜尋條件的模型。',
+    '配置': '設定',
+    '提供方': '供應商',
+    '密钥': '金鑰',
+    '文件': '檔案',
+    '项目': '專案',
+    '模型设置': '模型設定',
+    '默认': '預設',
+    '当前': '目前',
+    '选择': '選擇',
+    '搜索': '搜尋',
+    '加载': '載入',
+    '保存': '儲存',
+    '失败': '失敗',
+    '成功': '成功',
+    '提示': '提示',
+    '已就绪': '已就緒',
+    '用量': '用量',
+    '等级': '層級',
+    '识别': '辨識',
+    '添加': '新增',
+    '切换': '切換',
+    '设置': '設定',
+    '显示': '顯示',
+    '筛选': '篩選',
+    '应用': '套用',
+    '运行': '執行',
+    '网络': '網路',
+    '服务器': '伺服器',
+    '扩展': '擴充',
+    '程序': '程式',
+    '并': '並',
+    '为': '為',
+    '与': '與',
+    '选': '選',
+    '级': '級',
+    '关': '關',
+    '开': '開',
+    '进': '進',
+    '后': '後',
+    '发': '發',
+    '现': '現',
+    '连': '連',
+    '续': '續',
+    '变': '變',
+    '认': '認',
+    '证': '證',
+    '错': '錯',
+    '误': '誤',
+    '请': '請',
+    '询': '詢',
+    '输': '輸',
+    '换': '換',
+    '项': '項',
+    '数': '數',
+    '据': '據',
+    '权': '權',
+    '限': '限',
+    '类': '類',
+    '组': '組',
+    '档': '檔',
+    '线': '線',
+    '务': '務',
+    '额': '額',
+    '时': '時',
+    '间': '間',
+    '门': '門',
+    '户': '戶',
+    '还': '還',
+    '这': '這',
+    '个': '個',
+    '众': '眾',
+    '动': '動',
+    '态': '態',
+    '优': '優',
+    '质': '質',
+    '备': '備',
+    '复': '復',
+    '合': '合',
+    '实': '實',
+    '对': '對',
+    '导': '導',
+    '无': '無',
+    '尽': '盡',
+    '已': '已',
+    '页': '頁',
+    '签': '簽',
+    '东': '東',
+    '乐': '樂',
+    '专': '專',
+    '业': '業',
+    '亲': '親',
+    '仅': '僅',
+    '从': '從',
+    '价': '價',
+    '会': '會',
+    '传': '傳',
+    '伤': '傷',
+    '伦': '倫',
+    '侦': '偵',
+    '侧': '側',
+    '儿': '兒',
+    '内': '內',
+    '军': '軍',
+    '农': '農',
+    '冲': '沖',
+    '决': '決',
+    '况': '況',
+    '冻': '凍',
+    '净': '淨',
+    '凉': '涼',
+    '减': '減',
+    '凑': '湊',
+    '凤': '鳳',
+    '击': '擊',
+    '别': '別',
+    '刚': '剛',
+    '创': '創',
+    '剧': '劇',
+    '剑': '劍',
+    '胜': '勝',
+    '劳': '勞',
+    '势': '勢',
+    '励': '勵',
+    '区': '區',
+    '医': '醫',
+    '汇': '匯',
+    '协': '協',
+    '单': '單',
+    '卖': '賣',
+    '厂': '廠',
+    '历': '歷',
+    '压': '壓',
+    '双': '雙',
+    '叶': '葉',
+    '号': '號',
+    '团': '團',
+    '园': '園',
+    '圆': '圓',
+    '图': '圖',
+    '国': '國',
+    '场': '場',
+    '坏': '壞',
+    '块': '塊',
+    '坚': '堅',
+    '声': '聲',
+    '处': '處',
+    '梦': '夢',
+    '夺': '奪',
+    '奋': '奮',
+    '妇': '婦',
+    '妈': '媽',
+    '孙': '孫',
+    '学': '學',
+    '宁': '寧',
+    '宝': '寶',
+    '宽': '寬',
+    '将': '將',
+    '寻': '尋',
+    '尘': '塵',
+    '属': '屬',
+    '岛': '島',
+    '师': '師',
+    '带': '帶',
+    '帮': '幫',
+    '广': '廣',
+    '庆': '慶',
+    '库': '庫',
+    '应': '應',
+    '废': '廢',
+    '张': '張',
+    '强': '強',
+    '弹': '彈',
+    '当': '當',
+    '录': '錄',
+    '归': '歸',
+    '忆': '憶',
+    '怀': '懷',
+    '惯': '慣',
+    '戏': '戲',
+    '战': '戰',
+    '扫': '掃',
+    '扬': '揚',
+    '拥': '擁',
+    '挡': '擋',
+    '扩': '擴',
+    '择': '擇',
+    '拟': '擬',
+    '携': '攜',
+    '敌': '敵',
+    '断': '斷',
+    '旧': '舊',
+    '晓': '曉',
+    '术': '術',
+    '朴': '樸',
+    '机': '機',
+    '杂': '雜',
+    '条': '條',
+    '来': '來',
+    '构': '構',
+    '标': '標',
+    '样': '樣',
+    '树': '樹',
+    '桥': '橋',
+    '检': '檢',
+    '楼': '樓',
+    '欢': '歡',
+    '岁': '歲',
+    '残': '殘',
+    '毁': '毀',
+    '气': '氣',
+    '汉': '漢',
+    '汤': '湯',
+    '污': '汙',
+    '泪': '淚',
+    '浅': '淺',
+    '测': '測',
+    '浓': '濃',
+    '湿': '濕',
+    '涛': '濤',
+    '洁': '潔',
+    '灭': '滅',
+    '灯': '燈',
+    '灵': '靈',
+    '灾': '災',
+    '热': '熱',
+    '爱': '愛',
+    '爷': '爺',
+    '墙': '牆',
+    '牵': '牽',
+    '牺': '犧',
+    '状': '狀',
+    '独': '獨',
+    '环': '環',
+    '画': '畫',
+    '监': '監',
+    '盖': '蓋',
+    '礼': '禮',
+    '祸': '禍',
+    '种': '種',
+    '称': '稱',
+    '积': '積',
+    '稳': '穩',
+    '穷': '窮',
+    '竞': '競',
+    '节': '節',
+    '筑': '築',
+    '范': '範',
+    '简': '簡',
+    '粮': '糧',
+    '纪': '紀',
+    '约': '約',
+    '红': '紅',
+    '纯': '純',
+    '纱': '紗',
+    '纳': '納',
+    '纽': '紐',
+    '纸': '紙',
+    '纷': '紛',
+    '绿': '綠',
+    '维': '維',
+    '网': '網',
+    '紧': '緊',
+    '总': '總',
+    '纵': '縱',
+    '缩': '縮',
+    '绘': '繪',
+    '继': '繼',
+    '纤': '纖',
+    '缠': '纏',
+    '罚': '罰',
+    '听': '聽',
+    '联': '聯',
+    '职': '職',
+    '聪': '聰',
+    '肃': '肅',
+    '肠': '腸',
+    '肤': '膚',
+    '脑': '腦',
+    '脚': '腳',
+    '胆': '膽',
+    '脸': '臉',
+    '兴': '興',
+    '举': '舉',
+    '舰': '艦',
+    '艳': '艷',
+    '艺': '藝',
+    '万': '萬',
+    '蒋': '蔣',
+    '苏': '蘇',
+    '虚': '虛',
+    '虫': '蟲',
+    '卫': '衛',
+    '补': '補',
+    '裤': '褲',
+    '见': '見',
+    '观': '觀',
+    '规': '規',
+    '览': '覽',
+    '觉': '覺',
+    '触': '觸',
+    '计': '計',
+    '讯': '訊',
+    '记': '記',
+    '设': '設',
+    '访': '訪',
+    '评': '評',
+    '词': '詞',
+    '详': '詳',
+    '语': '語',
+    '说': '說',
+    '读': '讀',
+    '让': '讓',
+    '贝': '貝',
+    '负': '負',
+    '财': '財',
+    '责': '責',
+    '败': '敗',
+    '货': '貨',
+    '贫': '貧',
+    '购': '購',
+    '贵': '貴',
+    '费': '費',
+    '贴': '貼',
+    '贺': '賀',
+    '宾': '賓',
+    '赏': '賞',
+    '赔': '賠',
+    '贤': '賢',
+    '账': '賬',
+    '赌': '賭',
+    '赛': '賽',
+    '赠': '贈',
+    '赞': '贊',
+    '赶': '趕',
+    '赵': '趙',
+    '轻': '輕',
+    '载': '載',
+    '较': '較',
+    '辆': '輛',
+    '辉': '輝',
+    '转': '轉',
+    '轮': '輪',
+    '软': '軟',
+    '轰': '轟',
+    '办': '辦',
+    '辩': '辯',
+    '辞': '辭',
+    '边': '邊',
+    '达': '達',
+    '迁': '遷',
+    '遗': '遺',
+    '远': '遠',
+    '迟': '遲',
+    '邻': '鄰',
+    '钟': '鐘',
+    '铁': '鐵',
+    '银': '銀',
+    '铜': '銅',
+    '钱': '錢',
+    '锅': '鍋',
+    '键': '鍵',
+    '锁': '鎖',
+    '镜': '鏡',
+    '长': '長',
+    '问': '問',
+    '阅': '閱',
+    '队': '隊',
+    '阴': '陰',
+    '际': '際',
+    '阳': '陽',
+    '随': '隨',
+    '难': '難',
+    '云': '雲',
+    '电': '電',
+    '雾': '霧',
+    '顶': '頂',
+    '须': '須',
+    '预': '預',
+    '领': '領',
+    '头': '頭',
+    '频': '頻',
+    '题': '題',
+    '颜': '顏',
+    '愿': '願',
+    '风': '風',
+    '飞': '飛',
+    '饭': '飯',
+    '饰': '飾',
+    '馆': '館',
+    '马': '馬',
+    '驶': '駛',
+    '验': '驗',
+    '鱼': '魚',
+    '鸟': '鳥',
+    '鸣': '鳴',
+    '盐': '鹽',
+    '麦': '麥',
+    '黄': '黃',
+    '齐': '齊',
+    '齿': '齒',
+    '龙': '龍',
+    '龟': '龜',
+  };
+  const traditionalLocale = (): boolean => {
+    const win = window as Window & { __ag_i18n_locale?: string; __ag_config?: { i18nLocale?: string } };
+    const locale = String(win.__ag_i18n_locale || win.__ag_config?.i18nLocale || document.documentElement.lang || '')
+      .toLowerCase()
+      .replace(/_/g, '-');
+    return locale === 'zh-tw' || locale === 'zh-hant' || locale.startsWith('zh-tw-') || locale.startsWith('zh-hant-');
+  };
+  const localizePanelText = (text: string): string => {
+    if (!traditionalLocale()) return text;
+    let result = text;
+    for (const [simplified, traditional] of Object.entries(traditionalPhraseMap)) {
+      result = result.split(simplified).join(traditional);
+    }
+    const converter = (window as Window & { __ag_to_traditional_chinese?: (value: string) => string })
+      .__ag_to_traditional_chinese;
+    return typeof converter === 'function' ? converter(result) : result;
+  };
+
   function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
     const node = document.createElement(tag);
     node.className = className;
-    if (text) node.textContent = text;
+    if (text) node.textContent = localizePanelText(text);
     return node;
   }
 
   function setStatus(target: HTMLElement | null, text: string, error = false): void {
     if (!target) return;
-    target.textContent = text;
+    target.textContent = localizePanelText(text);
     target.className = `agy-status${error ? ' agy-error' : ''}`;
   }
 
@@ -894,7 +1355,7 @@ window.addEventListener('DOMContentLoaded', () => {
   function findSettingsMount(): HTMLElement | null {
     const settingsRoot = Array.from(
       document.querySelectorAll<HTMLElement>(
-        '[role="dialog"][aria-label="Settings"],[role="dialog"][aria-label="系统设置"],[role="dialog"][aria-label="设置"],.settings-modal-container,[data-testid="settings-view"],[data-testid="settings-panel"]',
+        '[role="dialog"][aria-label="Settings"],[role="dialog"][aria-label="系统设置"],[role="dialog"][aria-label="设置"],[role="dialog"][aria-label="系統設定"],.settings-modal-container,[data-testid="settings-view"],[data-testid="settings-panel"]',
       ),
     ).find(isSettingsContent);
     const settingsRoute =
@@ -907,13 +1368,18 @@ window.addEventListener('DOMContentLoaded', () => {
     const heading = headings.find((node) => {
       if (!isSettingsContent(node)) return false;
       const text = node.textContent?.trim() || '';
+      if (/^(Usage|用量)$/i.test(text) || node.closest('[data-testid="settings-sidebar"]')) return false;
       if (
         node.children.length === 0 &&
-        /^(Models\s*(?:&|and)\s*Usage|Model Settings|MCP Servers|MCP|模型与用量|模型设置|MCP 服务器)$/i.test(text)
+        /^(Models\s*(?:&|and)\s*Usage|Model Settings|MCP Servers|MCP|模型与用量|模型與用量|模型设置|模型設定|模型配置|MCP 服务器|MCP 伺服器)$/i.test(text)
       ) {
         return true;
       }
-      return isSemanticHeading(node) && !node.querySelector('button') && /^(Models|模型配置|模型)$/i.test(text);
+      return (
+        isSemanticHeading(node) &&
+        !node.querySelector('button') &&
+        /^(Models|模型配置|模型|模型設定|模型與用量|MCP 伺服器|Models & Usage)$/i.test(text)
+      );
     });
     if (heading) {
       const section = heading.closest('section');
@@ -1946,20 +2412,20 @@ window.addEventListener('DOMContentLoaded', () => {
       const envLine = element('div', '', `密钥文件：${res.envPath || ''} (${res.envExists ? '已就绪' : '未创建'})`);
       pathsBox.append(yamlLine, envLine);
       if (slotBadge && res.slotUsage) {
-        slotBadge.textContent = `原生槽位 ${res.slotUsage.used}/${res.slotUsage.capacity}`;
+        slotBadge.textContent = localizePanelText(`原生槽位 ${res.slotUsage.used}/${res.slotUsage.capacity}`);
       }
     }
 
     const logicalCount = groupLogicalModels(res?.models || []).length;
     const configuredCount = providerList.filter((p) => p.configured).length;
     if (modelsTabBtn) {
-      modelsTabBtn.textContent = `已选模型与思考等级 (${logicalCount})`;
+      modelsTabBtn.textContent = localizePanelText(`已选模型与思考等级 (${logicalCount})`);
       modelsTabBtn.className = `agy-tab${activeTab === 'models' ? ' active' : ''}`;
     }
     if (providersTabBtn) {
-      providersTabBtn.textContent = providersSupported
-        ? `提供方与密钥 (${configuredCount}/${providerList.length})`
-        : '提供方与密钥';
+      providersTabBtn.textContent = localizePanelText(
+        providersSupported ? `提供方与密钥 (${configuredCount}/${providerList.length})` : '提供方与密钥',
+      );
       providersTabBtn.className = `agy-tab${activeTab === 'providers' ? ' active' : ''}`;
     }
 
@@ -2563,6 +3029,17 @@ window.addEventListener('DOMContentLoaded', () => {
       attributes: true,
       attributeFilter: ['hidden', 'aria-hidden', 'class', 'style', 'data-state'],
     });
+    const localeObserver = new MutationObserver(() => {
+      const section = document.getElementById('agy-custom-models-section');
+      if (section) {
+        section.remove();
+        injectCustomModelsSection();
+      }
+    });
+    localeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['lang', 'data-ag-locale'],
+    });
 
     // Preserve runtime revert-button anti-deadlock protection:
     // stop active generation before opening revert modal so PENDING/GENERATING steps settle cleanly.
@@ -2607,6 +3084,7 @@ window.addEventListener('DOMContentLoaded', () => {
       'pagehide',
       () => {
         observer.disconnect();
+        localeObserver.disconnect();
         document.removeEventListener('click', handleRevertClickDuringRun, true);
         if (pending) clearTimeout(pending);
       },

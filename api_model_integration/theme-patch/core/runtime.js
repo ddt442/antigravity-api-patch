@@ -25,6 +25,12 @@
     },
     boot.modules || {}
   );
+  const INITIAL_I18N_LOCALE = ['zh-TW', 'zh-CN', 'en'].includes(boot.i18nLocale)
+    ? boot.i18nLocale
+    : MODULES.i18n === false
+      ? 'en'
+      : 'zh-CN';
+  window.__ag_config = Object.assign({}, boot.config || {}, { i18nLocale: INITIAL_I18N_LOCALE });
 
   const DEFAULT_PRESET = boot.preset || 'native';
   const DEFAULT_DARK_PRESET = boot.darkPreset || 'native';
@@ -588,12 +594,18 @@
     return Math.min(0.92, Math.max(0.20, Math.round(n * 100) / 100));
   }
 
-  function isI18nZh() {
-    return window.__ag_i18n_enabled !== false;
+  function getI18nLocale() {
+    return window.__ag_i18n_locale || INITIAL_I18N_LOCALE;
   }
 
-  window.__ag_i18n_enabled = MODULES.i18n !== false;
+  function isI18nZh() {
+    return getI18nLocale() !== 'en';
+  }
+
+  window.__ag_i18n_locale = INITIAL_I18N_LOCALE;
+  window.__ag_i18n_enabled = INITIAL_I18N_LOCALE !== 'en';
   document.documentElement.setAttribute('data-ag-i18n', window.__ag_i18n_enabled ? 'zh' : 'en');
+  document.documentElement.setAttribute('data-ag-locale', INITIAL_I18N_LOCALE);
 
   function formatGlassOpacityLabel(alpha) {
     const pct = Math.round(((alpha - 0.20) / 0.72) * 100);
@@ -1479,14 +1491,19 @@
         try {
           const ctx = findNativeI18nContext();
           if (!ctx || !ctx.enabled) return;
-          const lang = (document.documentElement.lang || '').toLowerCase();
+          const lang = (document.documentElement.lang || '').toLowerCase().replace(/_/g, '-');
           const pref = ctx.preference ? String(ctx.preference).toLowerCase() : '';
-          const nativeNonZh = (lang && !lang.startsWith('zh')) || (pref && !pref.startsWith('zh'));
-          const nativeZh = lang.startsWith('zh') || pref.startsWith('zh');
-          if (nativeNonZh && isI18nZh()) {
-            applyI18nEnabled(false, false, false);
-          } else if (nativeZh && !isI18nZh()) {
-            applyI18nEnabled(true, false, false);
+          const localeValue = String(ctx.locale || '').toLowerCase().replace(/_/g, '-');
+          const prefValue = pref.replace(/_/g, '-');
+          const nativeLocale = [lang, localeValue, prefValue].find((value) => /^(zh-tw|zh-hant)(?:-|$)/.test(value))
+            ? 'zh-TW'
+            : [lang, localeValue, prefValue].some((value) => /^(zh-cn|zh)(?:-|$)/.test(value))
+              ? 'zh-CN'
+              : [lang, localeValue, prefValue].some(Boolean)
+                ? 'en'
+                : null;
+          if (nativeLocale && nativeLocale !== getI18nLocale()) {
+            applyI18nEnabled(nativeLocale, false, false);
           }
         } catch (e) {}
       };
@@ -1504,9 +1521,23 @@
   }
 
   function applyI18nEnabled(nextVal, persistNow = true, syncNative = true) {
-    const targetZh = nextVal === true || nextVal === 'true' || nextVal === 'zh';
+    const targetLocale =
+      nextVal === true || nextVal === 'true' || nextVal === 'zh'
+        ? 'zh-CN'
+        : nextVal === false || nextVal === 'false'
+          ? 'en'
+          : ['zh-TW', 'zh-CN', 'en'].includes(String(nextVal))
+            ? String(nextVal)
+            : getI18nLocale();
+    const targetZh = targetLocale !== 'en';
+    window.__ag_i18n_locale = targetLocale;
+    if (window.__ag_config) window.__ag_config.i18nLocale = targetLocale;
     window.__ag_i18n_enabled = targetZh;
     document.documentElement.setAttribute('data-ag-i18n', targetZh ? 'zh' : 'en');
+    document.documentElement.setAttribute('data-ag-locale', targetLocale);
+    if (typeof window.__ag_set_i18n_dictionary === 'function') {
+      window.__ag_set_i18n_dictionary(targetLocale);
+    }
     if (targetZh) {
       if (typeof window.__ag_start_i18n_fn === 'function') {
         window.__ag_start_i18n_fn();
@@ -1519,9 +1550,17 @@
     if (syncNative) {
       const ctx = findNativeI18nContext();
       if (ctx && ctx.enabled && typeof ctx.setLocale === 'function') {
-        const desired = targetZh ? 'zh-CN' : 'en';
-        const cur = String(ctx.locale || '').toLowerCase();
-        const mismatch = targetZh ? !cur.startsWith('zh') : cur !== 'en';
+        const supported = ctx.supportedLocales || [];
+        const traditionalLocale =
+          targetLocale === 'zh-TW'
+            ? supported.find((locale) => /^(zh[-_]tw|zh[-_]hant)$/i.test(String(locale))) || 'zh-TW'
+            : null;
+        const desired = traditionalLocale || targetLocale;
+        const cur = String(ctx.locale || '').toLowerCase().replace(/_/g, '-');
+        const mismatch =
+          targetLocale === 'zh-TW'
+            ? !/^(zh-tw|zh-hant)(?:-|$)/i.test(cur)
+            : cur !== targetLocale.toLowerCase();
         if (mismatch) {
           try {
             const p = ctx.setLocale(desired);
@@ -1537,14 +1576,14 @@
     }
     const ttLangBtn = document.querySelector('#ag-live-metrics-tooltip .ag-tt-lang-btn');
     if (ttLangBtn) {
-      const nextTitle = targetZh ? '切换为原版英文界面 (English)' : '切换为简体中文界面 (Chinese)';
-      ttLangBtn.textContent = targetZh ? '中' : 'EN';
+      const nextTitle = targetLocale === 'zh-TW' ? '切換介面語言' : targetLocale === 'zh-CN' ? '切换界面语言' : 'Cycle interface language';
+      ttLangBtn.textContent = targetLocale === 'zh-TW' ? '繁' : targetLocale === 'zh-CN' ? '简' : 'EN';
       ttLangBtn.setAttribute('title', nextTitle);
       ttLangBtn.setAttribute('aria-label', nextTitle);
     }
     if (persistNow && typeof window.__agRequestMetrics === 'function') {
       try {
-        window.__agRequestMetrics('i18n:' + (targetZh ? 'true' : 'false'));
+        window.__agRequestMetrics('i18n:' + targetLocale);
       } catch (e) {}
     }
     return targetZh;
@@ -1556,7 +1595,7 @@
     if (lbtn) {
       e.preventDefault();
       e.stopPropagation();
-      applyI18nEnabled(lbtn.getAttribute('data-ag-set-i18n') === 'true', true);
+      applyI18nEnabled(lbtn.getAttribute('data-ag-set-i18n'), true);
       return;
     }
     const btn = e.target && e.target.closest ? e.target.closest('[data-ag-set-preset]') : null;
@@ -1579,7 +1618,8 @@
     if (tbtn) {
       e.preventDefault();
       e.stopPropagation();
-      applyI18nEnabled(!isI18nZh(), true);
+      const locales = ['zh-TW', 'zh-CN', 'en'];
+      applyI18nEnabled(locales[(locales.indexOf(getI18nLocale()) + 1) % locales.length], true);
       return;
     }
     const mbtn = e.target && e.target.closest ? e.target.closest('[data-ag-set-theme-mode]') : null;
@@ -1605,6 +1645,35 @@
   };
 
   const SETTINGS_LOCALE = {
+    'zh-TW': {
+      themeTitle: '內建主題',
+      themeDescLight: '目前為淺色模式 · 可於下方「淺色主題」調整色彩',
+      themeDescDark: '目前為深色模式 · 可於下方「深色主題」調整色彩',
+      native: '預設',
+      warmPaper: '暖橘',
+      iceBlue: '冰藍',
+      darkGray: '炭灰',
+      darkBlue: '深藍',
+      glassTitle: 'Liquid Glass 玻璃透明度',
+      glassDesc: '即時調整 ios27 液態玻璃透明效果（清透 ↔ 毛玻璃）',
+      glassEdgeLow: '清透',
+      glassEdgeHigh: '毛玻璃',
+      glassAria: 'ios27 玻璃透明度',
+      tintTitle: 'ios27 自訂色調',
+      tintDesc: '為黑白霧面底色即時染色（淺色預設黑／深色預設白，預設 20%，0% 為純淨無色）',
+      tintSwatchesAria: '快速調色盤',
+      tintMono: '預設黑白（淺色黑／深色白）',
+      tintBlue: 'Apple 藍 #007AFF',
+      tintAmber: '琥珀橘 #D97757',
+      tintEmerald: '翡翠綠 #10B981',
+      tintViolet: '極光紫 #8B5CF6',
+      tintRose: '玫瑰粉 #EC4899',
+      tintPickerTitle: '自訂色彩',
+      tintPickerAria: '自訂色彩',
+      tintSliderAria: 'ios27 色彩濃度',
+      langTitle: '介面語言',
+      langDesc: '繁體中文、簡體中文與英文可即時切換，無需重新啟動'
+    },
     zh: {
       themeTitle: '内置主题',
       themeDescLight: '当前浅色模式 · 原生可在下方「浅色主题」改色',
@@ -1667,7 +1736,8 @@
 
   function syncSettingsRowLocale(row) {
     if (!row) return;
-    const lang = isI18nZh() ? 'zh' : 'en';
+    const locale = getI18nLocale();
+    const lang = locale === 'zh-TW' ? 'zh-TW' : locale === 'en' ? 'en' : 'zh';
     const t = SETTINGS_LOCALE[lang];
     row.setAttribute('data-ag-lang', lang);
     const setText = (sel, txt) => {
@@ -1708,12 +1778,21 @@
     if (langSwitch) {
       langSwitch.setAttribute('aria-label', t.langTitle);
       langSwitch.setAttribute('title', t.langDesc);
+      langSwitch.querySelectorAll('[data-ag-set-i18n]').forEach((button) => {
+        const selected = button.getAttribute('data-ag-set-i18n') === locale;
+        button.setAttribute('aria-pressed', String(selected));
+        const labels = { 'zh-TW': '繁體中文', 'zh-CN': '简体中文', en: 'English' };
+        const label = labels[button.getAttribute('data-ag-set-i18n')];
+        button.setAttribute('aria-label', label);
+        button.setAttribute('title', locale === 'en' ? `Switch to ${label}` : locale === 'zh-TW' ? `切換為${label}` : `切换为${label}`);
+      });
     }
   }
 
   function mountThemeRowLangSwitch(rowContainer, themeAnchor) {
     if (!rowContainer) return;
-    const lang = isI18nZh() ? 'zh' : 'en';
+    const locale = getI18nLocale();
+    const lang = locale === 'zh-TW' ? 'zh-TW' : locale === 'en' ? 'en' : 'zh';
     const t = SETTINGS_LOCALE[lang];
     const existing = rowContainer.querySelector('#ag-settings-lang-switch');
     const syncMargin = (el) => {
@@ -1726,10 +1805,11 @@
       }
     };
     if (existing) {
-      if (existing.getAttribute('data-ag-ver') === 'lang-switch-v2') {
+      if (existing.getAttribute('data-ag-ver') === 'lang-switch-v3') {
         existing.setAttribute('aria-label', t.langTitle);
         existing.setAttribute('title', t.langDesc);
         syncMargin(existing);
+        syncSettingsRowLocale(rowContainer);
         return;
       }
       existing.remove();
@@ -1738,12 +1818,13 @@
     langSwitch.id = 'ag-settings-lang-switch';
     langSwitch.className = 'ag-lang-seg ag-settings-lang-switch';
     langSwitch.setAttribute('role', 'group');
-    langSwitch.setAttribute('data-ag-ver', 'lang-switch-v2');
+    langSwitch.setAttribute('data-ag-ver', 'lang-switch-v3');
     langSwitch.setAttribute('aria-label', t.langTitle);
     langSwitch.setAttribute('title', t.langDesc);
     langSwitch.innerHTML =
-      '<button type="button" class="ag-lang-seg-btn" data-ag-set-i18n="true">中</button>' +
-      '<button type="button" class="ag-lang-seg-btn" data-ag-set-i18n="false">EN</button>';
+      '<button type="button" class="ag-lang-seg-btn" data-ag-set-i18n="zh-TW" aria-label="繁體中文" title="繁體中文">繁</button>' +
+      '<button type="button" class="ag-lang-seg-btn" data-ag-set-i18n="zh-CN" aria-label="简体中文" title="简体中文">简</button>' +
+      '<button type="button" class="ag-lang-seg-btn" data-ag-set-i18n="en" aria-label="English" title="English">EN</button>';
     langSwitch.addEventListener('click', (e) => {
       if (typeof window.__ag_settings_preset_click_fn === 'function') {
         window.__ag_settings_preset_click_fn(e);
@@ -1761,6 +1842,7 @@
       rowContainer.appendChild(langSwitch);
     }
     syncMargin(langSwitch);
+    syncSettingsRowLocale(rowContainer);
   }
 
   function findSettingsThemeRow(dialog) {
@@ -2445,15 +2527,51 @@
     window.__ag_i18n_observer = null;
   }
 
-  const DICT = Object.assign(Object.create(null), boot.i18nDict || {});
-  window.__ag_i18n_dict = DICT;
-  const DICT_LOWER = Object.create(null);
-  for (const key in DICT) {
-    if (key.includes(' ') && typeof DICT[key] === 'string') {
-      const low = key.toLowerCase();
-      if (!(low in DICT_LOWER)) DICT_LOWER[low] = DICT[key];
+  const DICT_CN = boot.i18nDict || {};
+  const DICT_TW = boot.i18nTwDict || DICT_CN;
+  const DICT = Object.create(null);
+  let DICT_LOWER = Object.create(null);
+  let activeDictionaryLocale = INITIAL_I18N_LOCALE;
+  function setActiveI18nDictionary(locale) {
+    if (activeDictionaryLocale !== locale && document.body) restoreAllTranslations(document.body);
+    const selected = locale === 'zh-TW' ? DICT_TW : DICT_CN;
+    for (const key of Object.keys(DICT)) delete DICT[key];
+    Object.assign(DICT, selected);
+    DICT_LOWER = Object.create(null);
+    for (const key in DICT) {
+      if (key.includes(' ') && typeof DICT[key] === 'string') {
+        const low = key.toLowerCase();
+        if (!(low in DICT_LOWER)) DICT_LOWER[low] = DICT[key];
+      }
+    }
+    activeDictionaryLocale = locale;
+    window.__ag_i18n_dict = DICT;
+  }
+  setActiveI18nDictionary(INITIAL_I18N_LOCALE);
+  window.__ag_set_i18n_dictionary = setActiveI18nDictionary;
+  const TRADITIONAL_CHAR_VOTES = Object.create(null);
+  for (const key of Object.keys(DICT_CN)) {
+    const simplified = DICT_CN[key];
+    const traditional = DICT_TW[key];
+    if (typeof simplified !== 'string' || typeof traditional !== 'string') continue;
+    const sourceChars = Array.from(simplified);
+    const targetChars = Array.from(traditional);
+    if (sourceChars.length !== targetChars.length) continue;
+    for (let i = 0; i < sourceChars.length; i++) {
+      const source = sourceChars[i];
+      const target = targetChars[i];
+      if (source === target || !/[\u3400-\u9fff]/.test(source) || !/[\u3400-\u9fff]/.test(target)) continue;
+      const votes = (TRADITIONAL_CHAR_VOTES[source] ||= Object.create(null));
+      votes[target] = (votes[target] || 0) + 1;
     }
   }
+  const TRADITIONAL_CHAR_MAP = Object.create(null);
+  for (const [source, votes] of Object.entries(TRADITIONAL_CHAR_VOTES)) {
+    const winner = Object.entries(votes).sort((a, b) => b[1] - a[1])[0];
+    if (winner) TRADITIONAL_CHAR_MAP[source] = winner[0];
+  }
+  window.__ag_to_traditional_chinese = (text) =>
+    Array.from(String(text), (char) => TRADITIONAL_CHAR_MAP[char] || char).join('');
   function lookupDict(str) {
     const direct = DICT[str];
     if (typeof direct === 'string') return direct;
@@ -3969,7 +4087,7 @@
       return !!(el && el.closest && el.closest('header, [data-testid="breadcrumb-segment"]'));
     }
 
-    function computeTextTranslation(raw, contextEl) {
+    function computeTextTranslationCn(raw, contextEl) {
       if (!raw) return null;
       const trimmed = raw.trim();
       if (!trimmed) return null;
@@ -4042,6 +4160,12 @@
         if (RE_RUNNING_COUNT.test(trimmed)) return raw.replace(trimmed, () => trimmed.replace(RE_RUNNING_COUNT, '$1 项正在运行'));
         if (RE_SELECTED_COUNT.test(trimmed)) return raw.replace(trimmed, () => trimmed.replace(RE_SELECTED_COUNT, '已选择 $1 项'));
         return null;
+      }
+
+      function computeTextTranslation(raw, contextEl) {
+        const result = computeTextTranslationCn(raw, contextEl);
+        if (getI18nLocale() !== 'zh-TW' || typeof result !== 'string') return result;
+        return Array.from(result, (char) => TRADITIONAL_CHAR_MAP[char] || char).join('');
       }
 
       const firstUpper = trimmed[0].toUpperCase();
